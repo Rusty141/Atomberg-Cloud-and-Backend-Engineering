@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless Lock Battery Notification (DynamoDB-only, Python)
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    Environment:
+      Variables:
+        FCM_SSM_PARAM: "/atomberg/fcm_server_key"
+        LOCKS_TABLE: !Ref LocksTable
+        USERS_TABLE: !Ref UsersTable
+        CLICKS_TABLE: !Ref ClicksTable
+        STATS_TABLE: !Ref StatsTable
+        API_HOST: ""  # will be updated after deploy
+
+Resources:
+
+  LocksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: locks
+      AttributeDefinitions:
+        - AttributeName: lock_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: lock_id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: lock_user_mapping
+      AttributeDefinitions:
+        - AttributeName: lock_id
+          AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: lock_id
+          KeyType: HASH
+        - AttributeName: user_id
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+
+  ClicksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: notification_clicks
+      AttributeDefinitions:
+        - AttributeName: notification_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: notification_id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  StatsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: notification_campaign_stats
+      AttributeDefinitions:
+        - AttributeName: week_start
+          AttributeType: S
+      KeySchema:
+        - AttributeName: week_start
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  MainLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lock-notif-main
+      Handler: main_lambda_improved.handler
+      CodeUri: .
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: locks
+        - DynamoDBCrudPolicy:
+            TableName: lock_user_mapping
+        - DynamoDBCrudPolicy:
+            TableName: notification_clicks
+        - DynamoDBCrudPolicy:
+            TableName: notification_campaign_stats
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/atomberg/fcm_server_key
+      Events:
+        WeeklySchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(7 days)
+
+  ClickLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lock-notif-click
+      Handler: click_lambda_improved.app
+      CodeUri: .
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /notification/click/{notification_id}
+            Method: GET
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: notification_clicks
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/atomberg/fcm_server_key
+
+Outputs:
+  ApiUrl:
+    Description: "API Gateway endpoint URL"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod"
